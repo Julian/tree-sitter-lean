@@ -1417,10 +1417,10 @@ class F where
               fn: (identifier)
               arg: (identifier))))
         type: (binary_op
-          lhs: (identifier)
-          rhs: (binary_op
+          lhs: (binary_op
             lhs: (identifier)
-            rhs: (identifier)))))))
+            rhs: (identifier))
+          rhs: (identifier))))))
 
 ==============
 Anonymous subterm
@@ -1450,10 +1450,10 @@ Set builder without type
     term: (set_builder
       binder: (identifier)
       pred: (binary_op
-        lhs: (identifier)
-        rhs: (binary_op
+        lhs: (binary_op
           lhs: (identifier)
-          rhs: (identifier))))))
+          rhs: (identifier))
+        rhs: (identifier)))))
 
 ==============
 Forall with membership

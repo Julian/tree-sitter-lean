@@ -1,0 +1,146 @@
+==============
+Comparisons bind tighter than connectives
+==============
+
+#check a = b ∧ c = d
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier))
+      rhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier)))))
+
+==============
+Arrow binds tighter than iff
+==============
+
+#check a → b ↔ c
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier))
+      rhs: (identifier))))
+
+==============
+Conjunction is right-associative
+==============
+
+#check a ∧ b ∧ c
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (identifier)
+      rhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier)))))
+
+==============
+Boolean and is left-associative
+==============
+
+#check a && b && c
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier))
+      rhs: (identifier))))
+
+==============
+Negation of an equality
+==============
+
+#check ¬a = b
+
+---
+
+(module
+  (check
+    term: (unary_op
+      rhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier)))))
+
+==============
+Unary minus of a power
+==============
+
+#check -x ^ 2
+
+---
+
+(module
+  (check
+    term: (unary_op
+      rhs: (binary_op
+        lhs: (identifier)
+        rhs: (num_lit)))))
+
+==============
+Lattice operator in a comparison
+==============
+
+#check a ⊔ b ≤ c
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier))
+      rhs: (identifier))))
+
+==============
+Pipeline takes the whole sum
+==============
+
+#check a + b |> f
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (binary_op
+        lhs: (identifier)
+        rhs: (identifier))
+      rhs: (identifier))))
+
+==============
+Dollar with a lead term
+==============
+
+#check f $ g <| fun x => x
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (identifier)
+      rhs: (binary_op
+        lhs: (identifier)
+        rhs: (fun
+          (binders
+            (identifier))
+          body: (identifier))))))
