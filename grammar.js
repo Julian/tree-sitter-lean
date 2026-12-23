@@ -193,24 +193,27 @@ export default grammar({
     )),
 
     /* `unif_hint name (binders)? where lhs ⊢ rhs` — Lean's
-       unification-hint declaration. Body is intentionally permissive. */
+       unification-hint declaration. The hints need separators: a bare
+       list of terms would need its own copy of all term states. */
     unif_hint_cmd: $ => prec.right(seq(
       'unif_hint',
       optional(field('name', $.identifier)),
       repeat($._bracketed_binder),
       'where',
-      repeat($._term),
+      sep0($._term, choice(',', ';')),
     )),
 
-    /* `assert_not_exists Name`, `assert_not_imported Name`, etc. —
-       Lean's lightweight assertion commands taking a single ident. */
+    /* `assert_not_exists Name₁ Name₂`, `#synth C a`, etc. — Lean's
+       lightweight assertion commands. */
     assert_cmd: $ => seq(
       choice(
-        'assert_not_exists', 'assert_not_imported',
-        'assert_exists', 'check_assertions',
-        '#exit', '#synth', '#version',
+        seq(
+          choice('assert_not_exists', 'assert_not_imported', 'assert_exists'),
+          repeat1(field('target', $.identifier)),
+        ),
+        seq('#synth', field('target', $._term)),
+        'check_assertions', '#exit', '#version',
       ),
-      optional(field('target', $._term_atom)),
     ),
 
     /* Lean/Mathlib commands that attach a doc/spelling/grind note or
@@ -869,8 +872,12 @@ export default grammar({
       choice('⦃', '{{'),
       repeat1(field('name', $._binder_ident)),
       optional($._type_spec),
-      choice('⦄', '}}'),
+      choice('⦄', alias($._strict_implicit_close, '}}')),
     ),
+
+    /* Not a single `}}` token, as that would compete with two closing
+       braces after every term. */
+    _strict_implicit_close: _ => seq('}', token.immediate('}')),
 
     instance_binder: $ => seq(
       '[',
@@ -917,6 +924,7 @@ export default grammar({
       $.do_block,
       $.match,
       $.tactic_case,
+      alias($._explicit_lead, $.explicit_mode),
     ),
 
     _op_term: $ => choice(
@@ -1040,12 +1048,14 @@ export default grammar({
         $.identifier,
         $.dot_ident,
         $.paren,
-        $.fun,
-        $.let,
-        $.have,
-        $.if_then_else,
-        $.match,
       )),
+    )),
+
+    /* `@fun` etc. extend as far as possible, so unlike the atoms above
+       they can't appear in lists of atoms. */
+    _explicit_lead: $ => prec(PREC.prefix, seq(
+      '@',
+      field('term', choice($.fun, $.let, $.have, $.if_then_else, $.match)),
     )),
 
     hole:        _ => '_',

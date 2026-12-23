@@ -3159,3 +3159,49 @@ theorem t : s = {x, y} := h
           elem: (identifier)
           elem: (identifier)))
       body: (identifier))))
+
+==============
+Nested sets
+==============
+
+#check {{a}, {b}}
+
+---
+
+(module
+  (check
+    term: (struct_lit
+      elem: (struct_lit
+        elem: (identifier))
+      elem: (struct_lit
+        elem: (identifier)))))
+
+==============
+Synth with a term
+==============
+
+#synth Monad (StateM Nat)
+
+---
+
+(module
+  (assert_cmd
+    target: (app
+      fn: (identifier)
+      arg: (paren
+        (app
+          fn: (identifier)
+          arg: (identifier))))))
+
+==============
+Assertion with several names
+==============
+
+assert_not_exists Finset Multiset
+
+---
+
+(module
+  (assert_cmd
+    target: (identifier)
+    target: (identifier)))
