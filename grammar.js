@@ -1211,7 +1211,7 @@ export default grammar({
       /* Field-name punning: `{ x, y }` abbreviates `{ x := x, y := y
          }`. No binders on this branch — a bare name is a complete
          field, so `x y := e` stays unambiguous (binders of `x`). */
-      field('name', $.identifier),
+      prec.dynamic(-1, field('name', $.identifier)),
     ),
 
     /* `f x` — left-associative application. The argument can be an

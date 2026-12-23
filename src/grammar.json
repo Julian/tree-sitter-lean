@@ -6089,11 +6089,15 @@
           ]
         },
         {
-          "type": "FIELD",
-          "name": "name",
+          "type": "PREC_DYNAMIC",
+          "value": -1,
           "content": {
-            "type": "SYMBOL",
-            "name": "identifier"
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
           }
         }
       ]

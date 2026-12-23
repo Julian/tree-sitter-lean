@@ -3140,3 +3140,22 @@ Struct update with punned field
       (struct_field
         name: (identifier)
         value: (num_lit)))))
+
+==============
+Set of names in an equation
+==============
+
+theorem t : s = {x, y} := h
+
+---
+
+(module
+  (declaration
+    (theorem
+      name: (identifier)
+      type: (binary_op
+        lhs: (identifier)
+        rhs: (struct_lit
+          elem: (identifier)
+          elem: (identifier)))
+      body: (identifier))))
