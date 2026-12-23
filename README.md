@@ -50,7 +50,7 @@ better.
 
 ## Coverage
 
-About 11% of the files in Mathlib and 31% of those in Lean's own `src`
+About 13% of the files in Mathlib and 32% of those in Lean's own `src`
 directory parse without any error (December 2026). In the others, the
 errors are usually local, but can affect everything up to the next
 declaration or beyond. Common syntax that is still missing:
@@ -76,12 +76,17 @@ on the same line as its `by` or `do` and continue on the next.
 
 ## State-count budget
 
-The generated `parser.c` is currently about 51 MB, with 10,000 states,
-and compiles to a library of 8.5 MB. The grammar intentionally keeps
+The generated `parser.c` is currently about 19 MB, with 4,000 states,
+and compiles to a library of 3.5 MB. The grammar intentionally keeps
 tactic and do-element vocabularies generic to avoid LR state
-explosion. Adding rules that recurse into `_term` is the most
-expensive thing you can do here — double-check the budget after every
-such change.
+explosion. Two things are expensive, so double-check the budget after
+changing them:
+
+- Choices and optional parts in the middle of a rule, especially before
+  a `_term`. Move them into a hidden rule.
+- A `_term` followed by something no other `_term` is followed by, if it
+  is an external token or overlaps with another token. Each such place
+  needs its own copy of all term states.
 
 ## Layout
 

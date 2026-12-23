@@ -38,6 +38,11 @@ const PREC = {
 const sep1 = (rule, sep) => seq(rule, repeat(seq(sep, rule)));
 const sep0 = (rule, sep) => optional(sep1(rule, sep));
 
+/* On hidden `_…_head`, `_…_kw`, `_…_body`, … rules: every `choice` or
+   `optional` in the middle of a rule makes a copy of all states after
+   it, and several of them multiply. Moving them into a hidden rule lets
+   all variants share the states that follow. */
+
 /* Right operand of an operator that also takes lead terms (`fun`, `if`,
    `∃ x, …`). Don't use `_term` for this: the precedence of an operator
    isn't compared through it, so `a = b ∧ c` would become `a = (b ∧ c)`. */
@@ -188,24 +193,27 @@ export default grammar({
     )),
 
     /* `unif_hint name (binders)? where lhs ⊢ rhs` — Lean's
-       unification-hint declaration. Body is intentionally permissive. */
+       unification-hint declaration. The hints need separators: a bare
+       list of terms would need its own copy of all term states. */
     unif_hint_cmd: $ => prec.right(seq(
       'unif_hint',
       optional(field('name', $.identifier)),
       repeat($._bracketed_binder),
       'where',
-      repeat($._term),
+      sep0($._term, choice(',', ';')),
     )),
 
-    /* `assert_not_exists Name`, `assert_not_imported Name`, etc. —
-       Lean's lightweight assertion commands taking a single ident. */
+    /* `assert_not_exists Name₁ Name₂`, `#synth C a`, etc. — Lean's
+       lightweight assertion commands. */
     assert_cmd: $ => seq(
       choice(
-        'assert_not_exists', 'assert_not_imported',
-        'assert_exists', 'check_assertions',
-        '#exit', '#synth', '#version',
+        seq(
+          choice('assert_not_exists', 'assert_not_imported', 'assert_exists'),
+          repeat1(field('target', $.identifier)),
+        ),
+        seq('#synth', field('target', $._term)),
+        'check_assertions', '#exit', '#version',
       ),
-      optional(field('target', $._term_atom)),
     ),
 
     /* Lean/Mathlib commands that attach a doc/spelling/grind note or
@@ -264,7 +272,6 @@ export default grammar({
       '=>',
       field('target', $._term),
     ),
-
 
     /* `macro_rules | pat => body | …` — declares Lean macro rewrite
        rules. Body is a match-alt list. The optional kind annotation
@@ -536,7 +543,6 @@ export default grammar({
       ))),
     ),
 
-
     /* `Eq.ndrec.{u1, u2}` — declaration name with explicit universe
        parameters. The `.{` token must be immediate (no space). */
     _decl_universes: $ => seq(
@@ -545,11 +551,16 @@ export default grammar({
       '}',
     ),
 
-    def: $ => prec.right(seq(
-      'def',
+    /* `name.{u} (binders)` — the start of most declarations. */
+    _decl_head: $ => prec.right(seq(
       field('name', $.identifier),
       optional($._decl_universes),
       optional($._binders),
+    )),
+
+    def: $ => prec.right(seq(
+      'def',
+      $._decl_head,
       optional($._type_spec),
       $._decl_val,
       optional($._deriving_clause),
@@ -557,9 +568,7 @@ export default grammar({
 
     theorem: $ => seq(
       choice('theorem', 'lemma'),
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
+      $._decl_head,
       $._type_spec,
       $._decl_val,
     ),
@@ -573,9 +582,7 @@ export default grammar({
 
     abbrev: $ => prec.right(seq(
       'abbrev',
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
+      $._decl_head,
       optional($._type_spec),
       $._decl_val,
       optional($._deriving_clause),
@@ -600,9 +607,7 @@ export default grammar({
       seq(
         'instance',
         repeat($._named_attr),
-        field('name', $.identifier),
-        optional($._decl_universes),
-        optional($._binders),
+        $._decl_head,
         $._type_spec,
         $._decl_val,
       ),
@@ -617,70 +622,69 @@ export default grammar({
 
     axiom: $ => seq(
       'axiom',
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
+      $._decl_head,
       $._type_spec,
     ),
 
     opaque: $ => seq(
       'opaque',
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
+      $._decl_head,
       $._type_spec,
       optional($._decl_val),
     ),
 
     constant: $ => seq(
       'constant',
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
+      $._decl_head,
       $._type_spec,
       optional($._decl_val),
     ),
 
     structure: $ => prec.right(seq(
       choice('structure', 'class'),
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
-      optional($._type_spec),
-      optional($._extends_clause),
-      optional(seq(
-        'where',
-        /* Indented field block separates fields with NEWLINE so a
-           greedy `_term`-typed type doesn't eat the next field.
-           `deriving` may also live inside the indent block at the
-           same indent as the fields. */
-        optional(choice(
-          seq(optional($.ctor), repeat1($.field),
-              optional($._deriving_clause)),
-          seq(
-            $._indent,
-            optional($.ctor),
-            sep1($.field, $._newline),
-            optional(seq($._newline, $._deriving_clause)),
-            $._dedent,
-          ),
-        )),
-      )),
+      $._decl_head,
+      optional($._structure_parents),
+      optional($._structure_body),
       optional($._deriving_clause),
     )),
 
-    inductive: $ => prec.right(seq(
-      choice('inductive', seq('class', 'inductive')),
-      field('name', $.identifier),
-      optional($._decl_universes),
-      optional($._binders),
-      optional($._type_spec),
-      optional($._extends_clause),
+    _structure_parents: $ => prec.right(choice(
+      $._type_spec,
+      seq(optional($._type_spec), $._extends_clause),
+    )),
+
+    _structure_body: $ => prec.right(seq(
+      'where',
+      /* Indented field block separates fields with NEWLINE so a
+         greedy `_term`-typed type doesn't eat the next field.
+         `deriving` may also live inside the indent block at the
+         same indent as the fields. */
       optional(choice(
-        seq(choice('where', ':='), repeat($.ctor_alt)),
-        repeat1($.ctor_alt),
+        seq(optional($.ctor), repeat1($.field),
+            optional($._deriving_clause)),
+        seq(
+          $._indent,
+          optional($.ctor),
+          sep1($.field, $._newline),
+          optional(seq($._newline, $._deriving_clause)),
+          $._dedent,
+        ),
       )),
+    )),
+
+    inductive: $ => prec.right(seq(
+      $._inductive_kw,
+      $._decl_head,
+      optional($._structure_parents),
+      optional($._inductive_body),
       optional($._deriving_clause),
+    )),
+
+    _inductive_kw: _ => choice('inductive', seq('class', 'inductive')),
+
+    _inductive_body: $ => prec.right(choice(
+      seq(choice('where', ':='), repeat($.ctor_alt)),
+      repeat1($.ctor_alt),
     )),
 
     /* `extends Parent` or `extends Parent, name : Type, …` — the
@@ -868,8 +872,12 @@ export default grammar({
       choice('⦃', '{{'),
       repeat1(field('name', $._binder_ident)),
       optional($._type_spec),
-      choice('⦄', '}}'),
+      choice('⦄', alias($._strict_implicit_close, '}}')),
     ),
+
+    /* Not a single `}}` token, as that would compete with two closing
+       braces after every term. */
+    _strict_implicit_close: _ => seq('}', token.immediate('}')),
 
     instance_binder: $ => seq(
       '[',
@@ -916,6 +924,7 @@ export default grammar({
       $.do_block,
       $.match,
       $.tactic_case,
+      alias($._explicit_lead, $.explicit_mode),
     ),
 
     _op_term: $ => choice(
@@ -1039,14 +1048,15 @@ export default grammar({
         $.identifier,
         $.dot_ident,
         $.paren,
-        $.fun,
-        $.let,
-        $.have,
-        $.if_then_else,
-        $.match,
       )),
     )),
 
+    /* `@fun` etc. extend as far as possible, so unlike the atoms above
+       they can't appear in lists of atoms. */
+    _explicit_lead: $ => prec(PREC.prefix, seq(
+      '@',
+      field('term', choice($.fun, $.let, $.have, $.if_then_else, $.match)),
+    )),
 
     hole:        _ => '_',
     synth_hole:  _ => '?_',
@@ -1158,18 +1168,17 @@ export default grammar({
         seq(
           sep1(field('source', $._term), ','),
           'with',
-          optional(choice(
-            sep1($.struct_field, ','),
-            seq($._indent, sep1($.struct_field,
-              choice(',', $._newline)), $._dedent),
-          )),
+          optional($._struct_fields),
         ),
-        sep1($.struct_field, ','),
-        seq($._indent, sep1($.struct_field,
-          choice(',', $._newline)), $._dedent),
+        $._struct_fields,
         sep1(field('elem', $._term), ','),
       )),
       '}',
+    ),
+
+    _struct_fields: $ => choice(
+      sep1($.struct_field, ','),
+      seq($._indent, sep1($.struct_field, choice(',', $._newline)), $._dedent),
     ),
 
     /* `{ x : T | predicate }` or `{ x | predicate }` — set-builder. */
@@ -1211,7 +1220,7 @@ export default grammar({
       /* Field-name punning: `{ x, y }` abbreviates `{ x := x, y := y
          }`. No binders on this branch — a bare name is a complete
          field, so `x y := e` stays unambiguous (binders of `x`). */
-      field('name', $.identifier),
+      prec.dynamic(-1, field('name', $.identifier)),
     ),
 
     /* `f x` — left-associative application. The argument can be an
@@ -1247,12 +1256,14 @@ export default grammar({
        `isIdRest`). */
     postfix_op: $ => prec.left(PREC.proj, seq(
       field('term', $._op_term),
-      field('op', choice(
-        'ᵒᵖ', 'ᵐᵒᵖ', 'ᵒᵈ', '⁻¹', 'ᵀ', '†',
-        'ᶜ', 'ˣ', '✝',
-        '⁺',  /* positive part (`a⁺`) */
-      )),
+      field('op', $._postfix),
     )),
+
+    _postfix: _ => choice(
+      'ᵒᵖ', 'ᵐᵒᵖ', 'ᵒᵈ', '⁻¹', 'ᵀ', '†',
+      'ᶜ', 'ˣ', '✝',
+      '⁺',  /* positive part (`a⁺`) */
+    ),
 
     /* `arr[idx]` — array/dict indexing. Distinguished from `f [list]`
        by the immediate `[` (no whitespace between fn and bracket).
@@ -1296,26 +1307,12 @@ export default grammar({
     binary_op: $ => choice(
       prec.right(PREC.arrow, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '→', '->', '⟶',
-          /* Mathlib homomorphism arrows (without bracket param —
-             `→ₗ[R]` parses as `→ₗ` + `[R]` applied to rhs).
-             `≃` itself is in the cmp set; only the variants here. */
-          '→+', '→*', '→+*', '→ₗ', '→ₐ', '→ₒ',
-          '→ₙ+', '→ₙ*', '→ₙ+*', '→ₑ', '→ₑ+', '→ₑ*',
-          '≃+', '≃*', '≃+*', '≃ₗ', '≃ₐ', '≃ₒ',
-          '→ᵃ', '≃ᵃ',
-          '↪', '↠', '↪o', '↪+', '↪*', '↪+*',
-          '⇨',       /* Heyting implication */
-          '⥤',       /* Mathlib functor arrow */
-          '≌',       /* category equivalence */
-          '⟹',       /* natural transformation (`F ⟹ G`) */
-        )),
+        field('op', $._arrow_op),
         field('rhs', operand($)),
       )),
       prec.right(PREC.iff, seq(
         field('lhs', $._op_term),
-        field('op', choice('↔', '<->', '⇔')),
+        field('op', $._iff_op),
         /* `p ↔ ∃ x, …` is extremely common in Mathlib. */
         field('rhs', operand($)),
       )),
@@ -1326,7 +1323,7 @@ export default grammar({
       )),
       prec.left(PREC.or, seq(
         field('lhs', $._op_term),
-        field('op', choice('||', '⊻')),  /* ⊻ = xor */
+        field('op', $._bool_or_op),
         field('rhs', operand($)),
       )),
       prec.right(PREC.and, seq(
@@ -1336,31 +1333,19 @@ export default grammar({
       )),
       prec.left(PREC.and, seq(
         field('lhs', $._op_term),
-        field('op', choice('&&', '⊼')),  /* ⊼ = nand */
+        field('op', $._bool_and_op),
         field('rhs', operand($)),
       )),
       prec.left(PREC.cmp, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '=', '==', '≠', '!=',
-          '<', '≤', '<=',
-          '>', '≥', '>=',
-          '∈', '∉', '⊆', '⊂', '⊇', '⊃', '⊑', '⊒',
-          '≡', '≢', '~', '≃', '≅', '≈', '≉',
-          '≍', '≃ₘ', '≃ᵤ',  /* heq, measureable-equiv, uniform-equiv */
-          '∣', '∤',  /* divides, not-divides */
-          '⋖', '⋗',  /* covby (atomic-cover) and its dual */
-          '⊨', '⇒',  /* entailment / relation-implication (Relator) */
-          '≺', '≼',  /* strict and non-strict order relations */
-          '⊣',       /* adjunction (`F ⊣ G`) */
-        )),
+        field('op', $._cmp_op),
         /* `a = fun x => …` and `a ≤ if p then x else y` are common
            enough that comparison RHS must allow lead terms. */
         field('rhs', operand($)),
       )),
       prec.right(PREC.append, seq(
         field('lhs', $._op_term),
-        field('op', choice('::', '::ᵣ', '::ₘ')),
+        field('op', $._cons_op),
         field('rhs', $._op_term),
       )),
       /* `<;>` — tactic-combinator (run-on-all-goals); appears in
@@ -1377,15 +1362,7 @@ export default grammar({
       )),
       prec.left(PREC.add, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '+', '-', '∪', '\\',
-          /* `∆` — set symmetric difference; `⊞` — boxplus;
-             `↾` — restriction. (`⨁` is a big_op_binder prefix, not
-             an infix operator — adding it here conflicts.) */
-          '∆', '⊞', '↾',
-          /* Mathlib torsor & substitution operators. */
-          '-ᵥ', '+ᵥ', '▸',
-        )),
+        field('op', $._add_op),
         field('rhs', $._op_term),
       )),
       prec.left(PREC.sup, seq(
@@ -1402,24 +1379,7 @@ export default grammar({
       )),
       prec.left(PREC.mul, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '*', '/', '%', '∩', '×', "×'", '×ˢ', '×ₗ', '•', '∙',
-          /* `∫ x, f x ∂μ` — the measure marker binds the integrand
-             to its measure. */
-          '∂',
-          /* Tensor and related Mathlib operators (without bracket
-             param — `⊗ₜ[R]` parses as `⊗ₜ` + `[R]` consumed by app). */
-          '⊗', '⊗ₜ', '⊗ₛ',
-          /* Sum/direct-sum operators (Mathlib). */
-          '⊕', '⊕ₗ',
-          /* Product, convolution/star, and matrix-dot products. */
-          '⨯', '∗', '⋆', '⬝',
-          /* Circled/boxed products (applicative seq, external product). */
-          '⊛', '⊠',
-          /* Kronecker product, matrix-vector dot, Hadamard product,
-             box product. */
-          '⊗ₖ', '⬝ᵥ', '⊙', '◫',
-        )),
+        field('op', $._mul_op),
         field('rhs', $._op_term),
       )),
       prec.right(PREC.pow, seq(
@@ -1429,18 +1389,7 @@ export default grammar({
       )),
       prec.right(PREC.comp, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '∘',
-          /* Mathlib's set image / preimage operators. */
-          "''", "⁻¹'",
-          /* Category-theory morphism / functor / iso composition
-             (Mathlib). */
-          '≫', '⋙', '≪≫',
-          /* Whiskering (bicategory) and circle-composition. */
-          '◁', '⊚',
-          /* Linear-map composition. */
-          '∘ₗ',
-        )),
+        field('op', $._comp_op),
         field('rhs', $._op_term),
       )),
       prec.left(PREC.pipe, seq(
@@ -1450,7 +1399,7 @@ export default grammar({
       )),
       prec.right(PREC.pipe, seq(
         field('lhs', $._op_term),
-        field('op', choice('<|', '$')),
+        field('op', $._apply_op),
         /* `f <| have h := …; body` is common Mathlib. */
         field('rhs', operand($)),
       )),
@@ -1459,14 +1408,90 @@ export default grammar({
          precedences vary per definition. */
       prec.left(PREC.append, seq(
         field('lhs', $._op_term),
-        field('op', choice(
-          '>>', '<<', '>>>', '<<<',
-          '>>=', '=<<',
-          '<$>', '<*>', '<|>', '<&>', '<&&>', '<||>',
-          '&&&', '|||', '^^^',
-        )),
+        field('op', $._monad_op),
         field('rhs', $._op_term),
       )),
+    ),
+
+    /* The operators of each group. As hidden rules, they all lead to the
+       same state instead of one per operator. */
+    _arrow_op: _ => choice(
+      '→', '->', '⟶',
+      /* Mathlib homomorphism arrows (without bracket param —
+         `→ₗ[R]` parses as `→ₗ` + `[R]` applied to rhs).
+         `≃` itself is in the cmp set; only the variants here. */
+      '→+', '→*', '→+*', '→ₗ', '→ₐ', '→ₒ',
+      '→ₙ+', '→ₙ*', '→ₙ+*', '→ₑ', '→ₑ+', '→ₑ*',
+      '≃+', '≃*', '≃+*', '≃ₗ', '≃ₐ', '≃ₒ',
+      '→ᵃ', '≃ᵃ',
+      '↪', '↠', '↪o', '↪+', '↪*', '↪+*',
+      '⇨',       /* Heyting implication */
+      '⥤',       /* Mathlib functor arrow */
+      '≌',       /* category equivalence */
+      '⟹',       /* natural transformation (`F ⟹ G`) */
+    ),
+    _iff_op: _ => choice('↔', '<->', '⇔'),
+    _bool_or_op: _ => choice('||', '⊻'),  /* ⊻ = xor */
+    _bool_and_op: _ => choice('&&', '⊼'),  /* ⊼ = nand */
+    _cmp_op: _ => choice(
+      '=', '==', '≠', '!=',
+      '<', '≤', '<=',
+      '>', '≥', '>=',
+      '∈', '∉', '⊆', '⊂', '⊇', '⊃', '⊑', '⊒',
+      '≡', '≢', '~', '≃', '≅', '≈', '≉',
+      '≍', '≃ₘ', '≃ᵤ',  /* heq, measureable-equiv, uniform-equiv */
+      '∣', '∤',  /* divides, not-divides */
+      '⋖', '⋗',  /* covby (atomic-cover) and its dual */
+      '⊨', '⇒',  /* entailment / relation-implication (Relator) */
+      '≺', '≼',  /* strict and non-strict order relations */
+      '⊣',       /* adjunction (`F ⊣ G`) */
+    ),
+    _cons_op: _ => choice('::', '::ᵣ', '::ₘ'),
+    _add_op: _ => choice(
+      '+', '-', '∪', '\\',
+      /* `∆` — set symmetric difference; `⊞` — boxplus;
+         `↾` — restriction. (`⨁` is a big_op_binder prefix, not
+         an infix operator — adding it here conflicts.) */
+      '∆', '⊞', '↾',
+      /* Mathlib torsor & substitution operators. */
+      '-ᵥ', '+ᵥ', '▸',
+    ),
+    _mul_op: _ => choice(
+      '*', '/', '%', '∩', '×', "×'", '×ˢ', '×ₗ', '•', '∙',
+      /* `∫ x, f x ∂μ` — the measure marker binds the integrand
+         to its measure. */
+      '∂',
+      /* Tensor and related Mathlib operators (without bracket
+         param — `⊗ₜ[R]` parses as `⊗ₜ` + `[R]` consumed by app). */
+      '⊗', '⊗ₜ', '⊗ₛ',
+      /* Sum/direct-sum operators (Mathlib). */
+      '⊕', '⊕ₗ',
+      /* Product, convolution/star, and matrix-dot products. */
+      '⨯', '∗', '⋆', '⬝',
+      /* Circled/boxed products (applicative seq, external product). */
+      '⊛', '⊠',
+      /* Kronecker product, matrix-vector dot, Hadamard product,
+         box product. */
+      '⊗ₖ', '⬝ᵥ', '⊙', '◫',
+    ),
+    _comp_op: _ => choice(
+      '∘',
+      /* Mathlib's set image / preimage operators. */
+      "''", "⁻¹'",
+      /* Category-theory morphism / functor / iso composition
+         (Mathlib). */
+      '≫', '⋙', '≪≫',
+      /* Whiskering (bicategory) and circle-composition. */
+      '◁', '⊚',
+      /* Linear-map composition. */
+      '∘ₗ',
+    ),
+    _apply_op: _ => choice('<|', '$'),
+    _monad_op: _ => choice(
+      '>>', '<<', '>>>', '<<<',
+      '>>=', '=<<',
+      '<$>', '<*>', '<|>', '<&>', '<&&>', '<||>',
+      '&&&', '|||', '^^^',
     ),
 
     /* ----- binder-using terms ------------------------------------------- */
@@ -1474,7 +1499,7 @@ export default grammar({
     /* `fun arg1 arg2 => body`  or  `fun | pat => body | …` (match
        style). The latter is sugar for `fun x => match x with | … | …`. */
     fun: $ => prec.right(seq(
-      choice('fun', 'λ'),
+      $._fun_kw,
       choice(
         seq(
           $._binders,
@@ -1486,46 +1511,50 @@ export default grammar({
       ),
     )),
 
+    _fun_kw: _ => choice('fun', 'λ'),
+
     /* `∀ x, body`, `∀ x : T, body`, `∀ x ∈ s, body` (sugar) — and
        Mathlib's `∀ b ≠ ⊥, body` / `∀ c ⊆ S, body` predicate-tail
        sugar. */
     forall: $ => prec.right(seq(
-      /* `Π` is a deprecated Mathlib synonym for `∀` for product types. */
-      choice('∀', 'forall', 'Π'),
-      $._binders,
-      optional(choice(
-        $._type_spec,
-        seq(
-          field('rel', choice('∈', '∉', '≠', '⊆', '⊂')),
-          field('bound', $._op_term),
-        ),
-      )),
-      ',',
+      $._forall_kw,
+      $._quant_head,
       field('body', $._term),
     )),
 
+    /* `Π` is a deprecated Mathlib synonym for `∀` for product types. */
+    _forall_kw: _ => choice('∀', 'forall', 'Π'),
+
     exists: $ => prec.right(seq(
-      choice('∃', 'exists'),
+      $._exists_kw,
+      $._quant_head,
+      field('body', $._term),
+    )),
+
+    _exists_kw: _ => choice('∃', 'exists'),
+
+    /* The part shared by `∀` and `∃`. */
+    _quant_head: $ => seq(
       $._binders,
       optional(choice(
         $._type_spec,
-        seq(
-          field('rel', choice('∈', '∉', '≠', '⊆', '⊂')),
-          field('bound', $._op_term),
-        ),
+        seq(field('rel', $._quant_rel), field('bound', $._op_term)),
       )),
       ',',
-      field('body', $._term),
-    )),
+    ),
+
+    _quant_rel: _ => choice('∈', '∉', '≠', '⊆', '⊂'),
 
     /* `Σ x, T x` / `Σ' x, T x` — sigma / non-dependent-pair type binder. */
     sigma: $ => prec.right(seq(
-      choice('Σ', "Σ'"),
+      $._sigma_kw,
       $._binders,
       optional($._type_spec),
       ',',
       field('body', $._term),
     )),
+
+    _sigma_kw: _ => choice('Σ', "Σ'"),
 
     /* `⨆ x, f x` / `⨅ x, f x` / `∑ x, f x` / `∏ x, f x` — big-operator
        binder notation. Mathlib also writes `⨆ x ∈ s, P x` (sugar),
@@ -1534,22 +1563,29 @@ export default grammar({
        quantifiers (`∀ᵐ x ∂μ, p x`) and integrals (`∫ x in s, f x ∂μ`,
        where the binder range is spelled with `in`). */
     big_op_binder: $ => prec.right(seq(
-      choice(
-        '⨆', '⨅', '∑', '∏',
-        '⋃', '⋂', '⋀', '⋁', '⨁', '⨂', '∐',
-        '∀ᵐ', '∃ᵐ',
-        '∫', '∫⁻', '⨍',
-      ),
+      $._big_op_kw,
+      $._big_op_head,
+      field('body', $._term),
+    )),
+
+    _big_op_kw: _ => choice(
+      '⨆', '⨅', '∑', '∏',
+      '⋃', '⋂', '⋀', '⋁', '⨁', '⨂', '∐',
+      '∀ᵐ', '∃ᵐ',
+      '∫', '∫⁻', '⨍',
+    ),
+
+    _big_op_head: $ => seq(
       $._binders,
       optional(choice(
         $._type_spec,
-        seq(choice('∈', '⊆', '⊂', 'in'), $._op_term),
-        /* `∀ᵐ x ∂μ, p` — "for almost every x w.r.t. measure μ". */
-        seq('∂', $._op_term),
+        seq($._big_op_rel, $._op_term),
       )),
       ',',
-      field('body', $._term),
-    )),
+    ),
+
+    /* `∀ᵐ x ∂μ, p` — "for almost every x w.r.t. measure μ". */
+    _big_op_rel: _ => choice('∈', '⊆', '⊂', 'in', '∂'),
 
     /* `let` and `have` accept either the term form `let x := v; body`
        (or `let x := v body` via the block's NEWLINE separator) or the
@@ -1558,10 +1594,14 @@ export default grammar({
        Inline binders are not modeled — write `let f := fun x => …`
        instead. The `←`/`<-` form is monadic bind for do-blocks. */
     let: $ => prec.right(seq(
-      /* `letI` is Mathlib's "let instance" variant; `obtain` and
-         `set` are tactic-language siblings for pattern-binding from
-         a result. */
-      choice('let', 'letI', 'obtain', 'set'),
+      $._let_head,
+      $._assign_op,
+      field('value', $._term),
+      optional(seq(';', field('body', $._term))),
+    )),
+
+    _let_head: $ => seq(
+      $._let_kw,
       optional(choice('mut', 'rec')),
       field('name', choice(
         $._binder_ident,
@@ -1571,21 +1611,28 @@ export default grammar({
       /* `let rec foo (x : T) : U := …` — function-style binders. */
       optional($._binders),
       optional($._type_spec),
-      choice(':=', '←', '<-'),
+    ),
+
+    /* `letI` is Mathlib's "let instance" variant; `obtain` and `set` are
+       tactic-language siblings for pattern-binding from a result. */
+    _let_kw: _ => choice('let', 'letI', 'obtain', 'set'),
+
+    _assign_op: _ => choice(':=', '←', '<-'),
+
+    have: $ => prec.right(seq(
+      $._have_head,
+      ':=',
       field('value', $._term),
       optional(seq(';', field('body', $._term))),
     )),
 
-    have: $ => prec.right(seq(
+    _have_head: $ => seq(
       /* `haveI` is Mathlib's "have instance" variant. */
       choice('have', 'haveI'),
       /* Destructuring `have ⟨a, b⟩ := …` is common in Mathlib. */
       field('name', choice($._binder_ident, $.anon_ctor_binder)),
       optional($._type_spec),
-      ':=',
-      field('value', $._term),
-      optional(seq(';', field('body', $._term))),
-    )),
+    ),
 
     /* `suffices g : T from proof` / `suffices g : T by tac` — a
        tactic-language reframing. The `from`/`by` proves the new
@@ -1614,11 +1661,15 @@ export default grammar({
        `by`-block, so they belong with the other lead terms. The
        `with`-clause holds match-style branches. */
     induction: $ => prec.right(seq(
+      $._induction_head,
+      optional(seq('generalizing', repeat1(field('gen', $._binder_ident)))),
+      optional(seq('with', repeat1($.match_alt))),
+    )),
+
+    _induction_head: $ => prec.right(seq(
       choice('induction', 'cases'),
       sep1(field('target', $._term_atom), ','),
       optional(seq('using', field('elim', $.identifier))),
-      optional(seq('generalizing', repeat1(field('gen', $._binder_ident)))),
-      optional(seq('with', repeat1($.match_alt))),
     )),
 
     show: $ => prec.right(seq(
@@ -1640,14 +1691,18 @@ export default grammar({
        branches. Do-block `if … then` without `else` therefore
        still parses with an error node. */
     if_then_else: $ => prec.right(seq(
-      'if',
-      optional(seq(field('hyp', $._binder_ident), ':')),
-      field('cond', $._term),
-      'then',
+      $._if_head,
       field('then', $._term),
       'else',
       field('else', $._term),
     )),
+
+    _if_head: $ => seq(
+      'if',
+      optional(seq(field('hyp', $._binder_ident), ':')),
+      field('cond', $._term),
+      'then',
+    ),
 
     /*
      * `by` and `do` accept either a single inline term or an
@@ -1710,8 +1765,6 @@ export default grammar({
       '=>',
       field('body', $._term),
     )),
-
-
 
     /* ===== lexicals (carried from stage 1) =============================== */
 
