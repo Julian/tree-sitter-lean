@@ -8,7 +8,7 @@ from tree_sitter_lean._binding import language
 
 
 def _get_query(name, file):
-    query = files(f"{__package__}.queries") / file
+    query = files(__package__) / "queries" / file
     globals()[name] = query.read_text()
     return globals()[name]
 

@@ -12,19 +12,24 @@
 
 /* Operator precedence — higher binds tighter. Numbers loosely follow
    Lean's notation precedences in `Init/Notation.lean`. Each level here
-   becomes one prec annotation on a single `binary_op` choice variant. */
+   becomes one prec annotation on `binary_op` or `unary_op` choice
+   variants. */
 const PREC = {
-  arrow:  10,
+  pipe:   10,
   iff:    20,
+  arrow:  25,
   or:     30,
   and:    35,
+  not:    40,
   cmp:    50,
   append: 60,
-  add:    70,
-  mul:    80,
-  pow:    85,
+  add:    65,
+  sup:    68,
+  inf:    69,
+  mul:    70,
+  neg:    75,
+  pow:    80,
   comp:   90,
-  pipe:   95,
   prefix: 100,
   app:    110,
   proj:   120,
@@ -32,6 +37,11 @@ const PREC = {
 
 const sep1 = (rule, sep) => seq(rule, repeat(seq(sep, rule)));
 const sep0 = (rule, sep) => optional(sep1(rule, sep));
+
+/* Right operand of an operator that also takes lead terms (`fun`, `if`,
+   `∃ x, …`). Don't use `_term` for this: the precedence of an operator
+   isn't compared through it, so `a = b ∧ c` would become `a = (b ∧ c)`. */
+const operand = $ => choice($._op_term, $._lead_term);
 
 export default grammar({
   name: 'lean',
@@ -1262,16 +1272,26 @@ export default grammar({
 
     /* ----- operators ---------------------------------------------------- */
 
-    unary_op: $ => prec(PREC.prefix, seq(
-      field('op', choice('-', '¬', '!', '←', '<-', '#',
-        /* Coercion prefixes. */
-        '↥', '↑', '↓', '⇑',
-        /* Heyting negation, co-Heyting boundary (Mathlib). */
-        '￢', '∂',
-        /* Lean's "borrow ref" prefix on argument types. */
-        '@&')),
-      field('rhs', $._op_term),
-    )),
+    unary_op: $ => choice(
+      prec(PREC.not, seq(
+        field('op', choice('¬', '!')),
+        field('rhs', $._op_term),
+      )),
+      prec(PREC.neg, seq(
+        field('op', '-'),
+        field('rhs', $._op_term),
+      )),
+      prec(PREC.prefix, seq(
+        field('op', choice('←', '<-', '#',
+          /* Coercion prefixes. */
+          '↥', '↑', '↓', '⇑',
+          /* Heyting negation, co-Heyting boundary (Mathlib). */
+          '￢', '∂',
+          /* Lean's "borrow ref" prefix on argument types. */
+          '@&')),
+        field('rhs', $._op_term),
+      )),
+    ),
 
     binary_op: $ => choice(
       prec.right(PREC.arrow, seq(
@@ -1291,25 +1311,33 @@ export default grammar({
           '≌',       /* category equivalence */
           '⟹',       /* natural transformation (`F ⟹ G`) */
         )),
-        field('rhs', $._term),
+        field('rhs', operand($)),
       )),
       prec.right(PREC.iff, seq(
         field('lhs', $._op_term),
         field('op', choice('↔', '<->', '⇔')),
         /* `p ↔ ∃ x, …` is extremely common in Mathlib. */
-        field('rhs', $._term),
+        field('rhs', operand($)),
+      )),
+      prec.right(PREC.or, seq(
+        field('lhs', $._op_term),
+        field('op', '∨'),
+        field('rhs', operand($)),
       )),
       prec.left(PREC.or, seq(
         field('lhs', $._op_term),
-        field('op', choice('∨', '||', '⊔', '⊻')),  /* ⊻ = xor */
-        /* Lattice-sup RHS often holds a big-op or `if`. */
-        field('rhs', $._term),
+        field('op', choice('||', '⊻')),  /* ⊻ = xor */
+        field('rhs', operand($)),
+      )),
+      prec.right(PREC.and, seq(
+        field('lhs', $._op_term),
+        field('op', '∧'),
+        field('rhs', operand($)),
       )),
       prec.left(PREC.and, seq(
         field('lhs', $._op_term),
-        field('op', choice('∧', '&&', '⊓', '⊼')),  /* ⊼ = nand */
-        /* Lattice-inf RHS often holds a big-op or `if`. */
-        field('rhs', $._term),
+        field('op', choice('&&', '⊼')),  /* ⊼ = nand */
+        field('rhs', operand($)),
       )),
       prec.left(PREC.cmp, seq(
         field('lhs', $._op_term),
@@ -1328,7 +1356,7 @@ export default grammar({
         )),
         /* `a = fun x => …` and `a ≤ if p then x else y` are common
            enough that comparison RHS must allow lead terms. */
-        field('rhs', $._term),
+        field('rhs', operand($)),
       )),
       prec.right(PREC.append, seq(
         field('lhs', $._op_term),
@@ -1359,6 +1387,18 @@ export default grammar({
           '-ᵥ', '+ᵥ', '▸',
         )),
         field('rhs', $._op_term),
+      )),
+      prec.left(PREC.sup, seq(
+        field('lhs', $._op_term),
+        field('op', '⊔'),
+        /* Lattice operands often hold a big-op or `if`. */
+        field('rhs', operand($)),
+      )),
+      prec.left(PREC.inf, seq(
+        field('lhs', $._op_term),
+        field('op', '⊓'),
+        /* Lattice operands often hold a big-op or `if`. */
+        field('rhs', operand($)),
       )),
       prec.left(PREC.mul, seq(
         field('lhs', $._op_term),
@@ -1405,16 +1445,14 @@ export default grammar({
       )),
       prec.left(PREC.pipe, seq(
         field('lhs', $._op_term),
-        field('op', choice('|>', '<|')),
-        /* `f <| have h := …; body` is common Mathlib. */
-        field('rhs', $._term),
+        field('op', '|>'),
+        field('rhs', operand($)),
       )),
-      /* `$` is right-associative function application without parens
-         (`f $ g x = f (g x)`). Low precedence. */
-      prec.right(PREC.arrow, seq(
+      prec.right(PREC.pipe, seq(
         field('lhs', $._op_term),
-        field('op', '$'),
-        field('rhs', $._op_term),
+        field('op', choice('<|', '$')),
+        /* `f <| have h := …; body` is common Mathlib. */
+        field('rhs', operand($)),
       )),
       /* Monad/applicative and parser-combinator operators. Grouped
          together at "append" precedence since their actual notation

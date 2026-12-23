@@ -8,3 +8,7 @@ bindings/** linguist-generated
 binding.gyp linguist-generated
 Makefile linguist-generated
 CMakeLists.txt linguist-generated
+
+# Zig bindings
+build.zig linguist-generated
+build.zig.zon linguist-generated

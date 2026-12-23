@@ -1,0 +1,47 @@
+name: Fuzz
+
+on:
+  push:
+    branches-ignore:
+      - "wip*"
+    paths:
+      - src/scanner.c
+      - .github/workflows/fuzz.yml
+  pull_request:
+    paths:
+      - src/scanner.c
+      - .github/workflows/fuzz.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+
+  fuzz:
+    name: Fuzz the scanner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # Check out the repository.
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # fuzz-action builds its dictionary with `iconv -c`, which exits with an error
+      # if a token (e.g. "∈") has no ASCII equivalent. Skip non-ASCII tokens instead.
+      # https://github.com/tree-sitter/fuzz-action/issues/3
+      - name: Work around iconv failure
+        run: |-
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '%s\n' '#!/bin/sh' "LC_ALL=C exec grep -v '[^ -~]'" > "$RUNNER_TEMP/bin/iconv"
+          chmod +x "$RUNNER_TEMP/bin/iconv"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the fuzzer
+        uses: tree-sitter/fuzz-action@6a1dcff00aefd038ba418bd63732a9add4901266 # v4
+        with:
+          tree-sitter-version: nightly
