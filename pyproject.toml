@@ -1,18 +1,10 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
-
-[tool.hatch.version]
-source = "vcs"
-
-[tool.hatch.build.targets.wheel]
-packages = ["bindings/python/tree_sitter_lean"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"queries" = "tree_sitter_lean/queries"
+requires = ["setuptools>=62.4.0", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "tree-sitter-lean"
+version = "0.2.0"
 description = "Python bindings to a tree sitter parser for the Lean theorem prover"
 requires-python = ">=3.11"
 keywords = ["incremental", "parsing", "tree-sitter", "lean"]
@@ -33,7 +25,6 @@ classifiers = [
   "Topic :: Text Processing :: Linguistic",
   "Typing :: Typed",
 ]
-dynamic = ["version"]
 
 [project.urls]
 Homepage = "https://github.com/Julian/tree-sitter-lean"
@@ -109,7 +100,7 @@ combine-as-imports = true
 from-first = true
 
 [tool.ruff.lint.per-file-ignores]
-"bindings/python/tree_sitter_lean/tests/**.py" = ["ANN", "D", "RUF012", "S", "PLR", "TRY"]
+"bindings/python/tests/**.py" = ["ANN", "BLE001", "D", "INP001", "RUF012", "S", "PLR", "TRY"]
 
 [project.optional-dependencies]
 core = ["tree-sitter~=0.25"]
