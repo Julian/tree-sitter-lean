@@ -249,6 +249,7 @@ static bool scan_block_or_doc_comment(TSLexer *lexer,
   }
 
   if (!scan_block_comment_body(lexer)) return false;
+  lexer->mark_end(lexer);
   lexer->result_symbol = kind;
   return true;
 }
@@ -278,6 +279,7 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
         seen++;
       }
       if (seen == hashes) {
+        lexer->mark_end(lexer);
         lexer->result_symbol = RAW_STRING_LITERAL;
         return true;
       }
@@ -289,99 +291,103 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
 
 /* ---------- layout (indent / dedent / newline) -------------------------- */
 
+/* What a layout scan found, and whether the caller may keep scanning. */
+enum LayoutResult {
+  LAYOUT_NONE,  /* No layout token; only whitespace was skipped. */
+  LAYOUT_TOKEN, /* `result_symbol` is set. */
+  LAYOUT_STOP,  /* No layout token, but other text was looked at. */
+};
+
+static bool is_closing_bracket(int32_t c) {
+  return c == ')' || c == ']' || c == '}'
+      || c == 0x27e9  /* ⟩ */
+      || c == 0x203a  /* › */
+      || c == 0x27e7  /* ⟧ */
+      || c == 0x27eb; /* ⟫ */
+}
+
 /*
- * If we're sitting on a newline AND any layout token is valid, walk
- * forward to the next non-blank, non-comment line and report what
- * happened to the indent level.
+ * Compare the indent of the next content line with the innermost block:
  *
  *   indent > top  → push, emit INDENT
- *   indent < top  → pop one, emit DEDENT (caller will re-invoke us if
- *                   more pops are needed)
+ *   indent < top  → pop one, emit DEDENT
  *   indent == top → emit NEWLINE
  *
- * Lines that are entirely blank or contain only a comment don't
- * participate — they're skipped, and we use the indent of the next
- * real content line.
+ * The tokens are zero-width and end *before* the line break. Closing
+ * two blocks at once, or closing one and then separating the next
+ * statement, takes several tokens at the same position, so none of them
+ * may consume it.
+ *
+ * Blank lines and lines with only a `--` comment don't participate. A
+ * closing bracket ends the blocks opened inside the brackets, even
+ * without a line break.
  */
-static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
-                        const bool *valid_symbols) {
-  if (!(valid_symbols[INDENT]
-     || valid_symbols[DEDENT]
-     || valid_symbols[NEWLINE])) {
-    return false;
-  }
-
-  /* Skip trailing spaces/tabs on the current line; we only care about
-     layout once we reach a newline. */
-  while (lexer->lookahead == ' ' || lexer->lookahead == '\t'
-      || lexer->lookahead == '\r') {
-    skip(lexer);
-  }
-
-  /* If we're not at a newline (or EOF), no layout token applies. */
-  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return false;
+static enum LayoutResult scan_layout(struct Scanner *scanner, TSLexer *lexer,
+                                     const bool *valid_symbols) {
+  lexer->mark_end(lexer);
 
   uint32_t indent = 0;
   bool saw_newline = false;
+  bool saw_comment = false;
+  bool saw_minus = false;
   for (;;) {
+    if (lexer->eof(lexer)) {
+      /* EOF closes every open block. */
+      saw_newline = true;
+      indent = 0;
+      break;
+    }
     if (lexer->lookahead == '\n') {
       indent = 0;
       saw_newline = true;
-      skip(lexer);
     } else if (lexer->lookahead == ' ') {
       indent++;
-      skip(lexer);
     } else if (lexer->lookahead == '\t') {
       indent += 8;
-      skip(lexer);
-    } else if (lexer->lookahead == '\r') {
-      skip(lexer);
-    } else if (lexer->eof(lexer)) {
-      /* EOF closes every open block. */
-      if (valid_symbols[DEDENT] && scanner->indents.size > 1) {
-        array_pop(&scanner->indents);
-        lexer->result_symbol = DEDENT;
-        return true;
+    } else if (lexer->lookahead == '-' && saw_newline) {
+      lexer->advance(lexer, false);
+      if (lexer->lookahead != '-') {
+        /* Not a comment, but a line starting with a minus sign. */
+        saw_minus = true;
+        break;
       }
-      return false;
-    } else {
+      saw_comment = true;
+      while (lexer->lookahead != '\n' && !lexer->eof(lexer)) {
+        lexer->advance(lexer, false);
+      }
+      continue;
+    } else if (lexer->lookahead != '\r') {
       break;
     }
+    /* After a comment, the skipped text is no longer just whitespace. */
+    lexer->advance(lexer, !saw_comment);
   }
-  if (!saw_newline) return false;
 
-  uint16_t top = scanner->indents.size > 0
-    ? *array_back(&scanner->indents)
-    : 0;
+  uint16_t top = *array_back(&scanner->indents);
+  bool closing = !saw_minus && is_closing_bracket(lexer->lookahead);
+  /* A `|` at or beyond the block's column continues the statement above
+     it (match alt, ctor alt), so it neither opens a block nor separates
+     statements. */
+  bool bar = !saw_minus && lexer->lookahead == '|';
 
-  /* `|` always continues the surrounding rule (match alt, ctor alt,
-     pipe-operator) — never terminates a layout block. Suppress
-     NEWLINE/DEDENT at the start of a `|`-line so the parser stays
-     inside the match/inductive/etc. */
-  if (lexer->lookahead == '|') return false;
-
-  if (indent > top) {
-    if (valid_symbols[INDENT]) {
-      array_push(&scanner->indents, (uint16_t)indent);
-      lexer->result_symbol = INDENT;
-      return true;
-    }
-    /* Continuation of a multi-line expression: the new line is more
-       indented than the surrounding block, so neither INDENT, DEDENT,
-       nor NEWLINE applies. Returning nothing lets the parser keep
-       consuming tokens as part of the same enclosing rule. */
-    return false;
-  }
-  if (indent < top && valid_symbols[DEDENT]) {
+  if (valid_symbols[DEDENT] && scanner->indents.size > 1
+      && (closing || (saw_newline && (indent < top || lexer->eof(lexer))))) {
     array_pop(&scanner->indents);
     lexer->result_symbol = DEDENT;
-    return true;
+    return LAYOUT_TOKEN;
   }
-  if (indent == top && valid_symbols[NEWLINE]) {
-    lexer->result_symbol = NEWLINE;
-    return true;
+  if (saw_newline && !bar && !lexer->eof(lexer)) {
+    if (valid_symbols[INDENT] && indent > top) {
+      array_push(&scanner->indents, (uint16_t)indent);
+      lexer->result_symbol = INDENT;
+      return LAYOUT_TOKEN;
+    }
+    if (valid_symbols[NEWLINE] && indent == top) {
+      lexer->result_symbol = NEWLINE;
+      return LAYOUT_TOKEN;
+    }
   }
-  return false;
+  return saw_comment || saw_minus ? LAYOUT_STOP : LAYOUT_NONE;
 }
 
 /* ---------- dispatch ----------------------------------------------------- */
@@ -393,7 +399,8 @@ static bool scan(struct Scanner *scanner, TSLexer *lexer,
   /* Layout tokens have to be considered before the whitespace skip —
      they're triggered by newlines and leading-line indentation. */
   if (valid_symbols[INDENT] || valid_symbols[DEDENT] || valid_symbols[NEWLINE]) {
-    if (scan_layout(scanner, lexer, valid_symbols)) return true;
+    enum LayoutResult result = scan_layout(scanner, lexer, valid_symbols);
+    if (result != LAYOUT_NONE) return result == LAYOUT_TOKEN;
   }
 
   /* Skip plain whitespace so the rest of the scanner's view matches

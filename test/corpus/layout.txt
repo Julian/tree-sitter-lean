@@ -1,0 +1,130 @@
+==============
+Dedent followed by another tactic
+==============
+
+example : p := by
+  have h : q := by
+    simp
+  exact h
+
+---
+
+(module
+  (declaration
+    (example
+      type: (identifier)
+      body: (by
+        stmt: (have
+          name: (identifier)
+          type: (identifier)
+          value: (by
+            stmt: (identifier)))
+        stmt: (app
+          fn: (identifier)
+          arg: (identifier))))))
+
+==============
+Closing two blocks at once
+==============
+
+example : p := by
+  have h : q := by
+    have k : r := by
+      simp
+  exact h
+
+---
+
+(module
+  (declaration
+    (example
+      type: (identifier)
+      body: (by
+        stmt: (have
+          name: (identifier)
+          type: (identifier)
+          value: (by
+            stmt: (have
+              name: (identifier)
+              type: (identifier)
+              value: (by
+                stmt: (identifier)))))
+        stmt: (app
+          fn: (identifier)
+          arg: (identifier))))))
+
+==============
+Bracket closes a block
+==============
+
+theorem t : p := foo (by
+  simp) bar
+
+---
+
+(module
+  (declaration
+    (theorem
+      name: (identifier)
+      type: (identifier)
+      body: (app
+        fn: (app
+          fn: (identifier)
+          arg: (paren
+            (by
+              stmt: (identifier))))
+        arg: (identifier)))))
+
+==============
+Comment lines don't take part in layout
+==============
+
+example : p := by
+  have h : q := by
+    simp
+-- outside
+      -- inside
+  exact h
+
+---
+
+(module
+  (declaration
+    (example
+      type: (identifier)
+      body: (by
+        stmt: (have
+          name: (identifier)
+          type: (identifier)
+          value: (by
+            stmt: (identifier)))
+        (line_comment)
+        (line_comment)
+        stmt: (app
+          fn: (identifier)
+          arg: (identifier))))))
+
+==============
+Match alternative left of a nested block
+==============
+
+def f := match x with
+  | a => by
+    simp
+  | b => c
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (match
+        scrutinee: (identifier)
+        (match_alt
+          pattern: (identifier)
+          body: (by
+            stmt: (identifier)))
+        (match_alt
+          pattern: (identifier)
+          body: (identifier))))))
